@@ -13,9 +13,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Flow")]
 [assembly: System.Reflection.AssemblyDescription("Hotkey launcher for Windows 10 and Windows 11")]
 [assembly: System.Reflection.AssemblyProduct("Flow")]
-[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.3.2")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.4.0")]
 
 namespace FlowKeys {
     [Serializable]
@@ -30,18 +30,42 @@ namespace FlowKeys {
         public override string ToString(){return Name??"";}
     }
 
+    static class L {
+        static readonly string FilePath=Path.Combine(Program.Data,"language.txt");
+        internal static bool English {get;private set;}
+        internal static string T(string ru,string en){return English?en:ru;}
+        internal static void Initialize(){
+            English=!String.Equals(System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,"ru",StringComparison.OrdinalIgnoreCase);
+            try{
+                if(File.Exists(FilePath)){
+                    string value=File.ReadAllText(FilePath).Trim();
+                    if(value=="en"||value=="ru")English=value=="en";
+                }
+            }catch{}
+        }
+        internal static void Toggle(){
+            bool next=!English;
+            Directory.CreateDirectory(Program.Data);
+            string temp=FilePath+".tmp";
+            File.WriteAllText(temp,next?"en":"ru");
+            if(File.Exists(FilePath))File.Replace(temp,FilePath,null);else File.Move(temp,FilePath);
+            English=next;
+        }
+    }
+
     static class Program {
         internal static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"FlowKeys");
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp);
         internal const int ShowMessage=0x8000+81;
         [STAThread] static void Main(string[] args) {
+            L.Initialize();
             bool first;
             using(var mutex=new System.Threading.Mutex(true,"Local\\FlowKeys-v1",out first)) {
                 if(!first) {
                     var hwnd=FindWindow(null,"Flow");
                     if(hwnd!=IntPtr.Zero)PostMessage(hwnd,ShowMessage,IntPtr.Zero,IntPtr.Zero);
-                    else MessageBox.Show("Flow уже работает. Откройте его через значок в трее.","Flow");
+                    else MessageBox.Show(L.T("Flow уже работает. Откройте его через значок в трее.","Flow is already running. Open it from the system tray."),"Flow");
                     return;
                 }
                 Application.EnableVisualStyles();
@@ -54,7 +78,7 @@ namespace FlowKeys {
         }
         static void Report(Exception e) {
             try {Directory.CreateDirectory(Data);File.AppendAllText(Path.Combine(Data,"errors.log"),DateTime.Now+"\r\n"+e+"\r\n");}catch{}
-            MessageBox.Show("Ошибка Flow: "+e.Message+"\nЖурнал: %APPDATA%\\FlowKeys\\errors.log","Flow",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            MessageBox.Show(L.T("Ошибка Flow: ","Flow error: ")+e.Message+L.T("\nЖурнал: %APPDATA%\\FlowKeys\\errors.log","\nLog: %APPDATA%\\FlowKeys\\errors.log"),"Flow",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
 
@@ -285,8 +309,8 @@ namespace FlowKeys {
         ListBox list;
         TextBox search;
         Label info, empty, count, section;
-        Button add, pause;
-        Panel searchField;
+        Button add, pause, language;
+        InputFrame searchField;
         ToolTip rowTip;
         CheckBox startup;
         NotifyIcon tray;
@@ -311,12 +335,13 @@ namespace FlowKeys {
         void Build(){
             Controls.Add(Style.Label("Flow",20,9,180,46,Style.Heading,Style.Accent));
             count=Style.Label("",22,53,270,24,Style.Small,Style.Accent);Controls.Add(count);
-            add=Style.Button("+  Новый бинд",0,16,155,40,delegate{OpenEditor(null);},true);Controls.Add(add);
-            var searchBox=new InputFrame(20,86,400,"Поиск по приложению или клавишам",true);
+            add=Style.Button(L.T("+  Новый бинд","+  New binding"),0,16,155,40,delegate{OpenEditor(null);},true);Controls.Add(add);
+            language=Style.Button(L.T("RU","EN"),0,16,56,40,delegate{ChangeLanguage();});Controls.Add(language);
+            var searchBox=new InputFrame(20,86,400,L.T("Поиск по приложению или клавишам","Search apps or hotkeys"),true);
             searchField=searchBox;search=searchBox.Edit;
             search.TextChanged+=delegate{RefreshList(Selected());};Controls.Add(searchField);
-            pause=Style.Button("Пауза",0,88,112,38,delegate{TogglePause();});Controls.Add(pause);
-            section=Style.Label("Мои бинды",20,132,250,22,Art.Cap,Style.Muted);Controls.Add(section);
+            pause=Style.Button(L.T("Пауза","Pause"),0,88,112,38,delegate{TogglePause();});Controls.Add(pause);
+            section=Style.Label(L.T("Мои бинды","My bindings"),20,132,250,22,Art.Cap,Style.Muted);Controls.Add(section);
             list=new ListBox{Location=new Point(20,158),DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=64,IntegralHeight=false,BorderStyle=BorderStyle.None,BackColor=Style.Panel,ForeColor=Style.Text,Font=Style.Body,SelectionMode=SelectionMode.One};
             list.DrawItem+=DrawRow;
             list.MouseClick+=delegate(object s,MouseEventArgs e){
@@ -334,15 +359,42 @@ namespace FlowKeys {
             list.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter&&Selected()!=null){OpenEditor(Selected());e.Handled=true;}else if(e.KeyCode==Keys.Delete&&Selected()!=null){Delete(Selected());e.Handled=true;}else if(e.KeyCode==Keys.F10&&Selected()!=null){var row=list.GetItemRectangle(list.SelectedIndex);ShowMenu(list,new Point(row.Right-80,row.Bottom));e.Handled=true;}};
             list.MouseDown+=delegate(object s,MouseEventArgs e){if(e.Button==MouseButtons.Right){int i=list.IndexFromPoint(e.Location);if(i>=0){list.SelectedIndex=i;ShowMenu(list,e.Location);}}};
             Controls.Add(list);
-            rowTip=new ToolTip();rowTip.SetToolTip(list,"Двойной щелчок — изменить · ▶ — открыть · … — действия");
-            list.AccessibleDescription="Enter — изменить; Delete — удалить; F10 — меню действий";
-            empty=Style.Label("Нажмите «Новый бинд», чтобы добавить приложение.",20,158,560,94,Style.Body,Style.Muted);
+            rowTip=new ToolTip();rowTip.SetToolTip(list,L.T("Двойной щелчок — изменить · ▶ — открыть · … — действия","Double-click to edit · ▶ to launch · … for actions"));
+            rowTip.SetToolTip(language,L.T("Переключить на английский","Switch to Russian"));
+            language.AccessibleName=L.T("Переключить на английский","Switch to Russian");
+            list.AccessibleDescription=L.T("Enter — изменить; Delete — удалить; F10 — меню действий","Enter to edit; Delete to remove; F10 for actions");
+            empty=Style.Label(L.T("Нажмите «Новый бинд», чтобы добавить приложение.","Click “New binding” to add an application."),20,158,560,94,Style.Body,Style.Muted);
             empty.BackColor=Style.Panel;empty.TextAlign=ContentAlignment.MiddleCenter;Controls.Add(empty);
-            startup=Style.Check("Автозапуск",0,0,140);startup.CheckedChanged+=ChangeStartup;Controls.Add(startup);
+            startup=Style.Check(L.T("Автозапуск","Start with Windows"),0,0,165);startup.CheckedChanged+=ChangeStartup;Controls.Add(startup);
             info=Style.Label("",20,0,400,28,Style.Small,Style.Muted);Controls.Add(info);
             KeyPreview=true;
             KeyDown+=delegate(object s,KeyEventArgs e){if(e.Control&&e.KeyCode==Keys.N){OpenEditor(null);e.SuppressKeyPress=true;}else if(e.Control&&e.KeyCode==Keys.F){search.Focus();e.SuppressKeyPress=true;}};
             Arrange();
+        }
+        void ChangeLanguage(){
+            try{L.Toggle();}
+            catch(Exception e){MessageBox.Show(this,L.T("Не удалось сохранить язык: ","Could not save language: ")+e.Message,"Flow",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}
+            language.Text=L.T("RU","EN");
+            language.AccessibleName=L.T("Переключить на английский","Switch to Russian");
+            rowTip.SetToolTip(language,language.AccessibleName);
+            add.Text=L.T("+  Новый бинд","+  New binding");
+            searchField.SetHint(L.T("Поиск по приложению или клавишам","Search apps or hotkeys"));
+            pause.Text=paused?L.T("Продолжить","Resume"):L.T("Пауза","Pause");
+            section.Text=L.T("Мои бинды","My bindings");
+            startup.Text=L.T("Автозапуск","Start with Windows");startup.Invalidate();
+            rowTip.SetToolTip(list,L.T("Двойной щелчок — изменить · ▶ — открыть · … — действия","Double-click to edit · ▶ to launch · … for actions"));
+            list.AccessibleDescription=L.T("Enter — изменить; Delete — удалить; F10 — меню действий","Enter to edit; Delete to remove; F10 for actions");
+            var menu=tray.ContextMenuStrip;
+            menu.Items[0].Text=L.T("Открыть Flow","Open Flow");
+            menu.Items[1].Text=L.T("Новый бинд","New binding");
+            trayPause.Text=paused?L.T("Возобновить бинды","Resume bindings"):L.T("Приостановить бинды","Pause bindings");
+            menu.Items[4].Text=L.T("Выход","Exit");
+            if(rowMenu!=null){
+                rowMenu.Items[0].Text=L.T("Открыть приложение","Launch application");
+                rowMenu.Items[1].Text=L.T("Редактировать","Edit");
+                rowMenu.Items[4].Text=L.T("Удалить","Delete");
+            }
+            RefreshList(Selected());list.Invalidate();ReportState();
         }
         void FitHeight(){
             if(fittedCount==bindings.Count||list==null)return;
@@ -356,7 +408,7 @@ namespace FlowKeys {
             if(list==null||info==null)return;
             int w=ClientSize.Width,h=ClientSize.Height;
             if(w<360||h<235)return;
-            add.Left=w-20-add.Width;pause.Left=w-20-pause.Width;
+            add.Left=w-20-add.Width;language.Left=add.Left-language.Width-8;pause.Left=w-20-pause.Width;
             searchField.Width=Math.Max(200,w-40-pause.Width-12);
             search.Width=searchField.Width-52;
             list.Size=new Size(w-40,Math.Max(64,h-158-54));
@@ -379,8 +431,8 @@ namespace FlowKeys {
             if(keep!=null&&list.Items.Contains(keep))list.SelectedItem=keep;
             else if(list.Items.Count>0)list.SelectedIndex=0;
             list.EndUpdate();
-            empty.Visible=list.Items.Count==0;empty.Text=bindings.Count==0?"Нажмите «Новый бинд», чтобы добавить приложение.":"Ничего не найдено.";if(empty.Visible)empty.BringToFront();
-            count.Text=paused?"Приостановлено":"Активно: "+registered.Count+" из "+bindings.Count;
+            empty.Visible=list.Items.Count==0;empty.Text=bindings.Count==0?L.T("Нажмите «Новый бинд», чтобы добавить приложение.","Click “New binding” to add an application."):L.T("Ничего не найдено.","No results found.");if(empty.Visible)empty.BringToFront();
+            count.Text=paused?L.T("Приостановлено","Paused"):L.T("Активно: ","Active: ")+registered.Count+L.T(" из "," of ")+bindings.Count;
             FitHeight();
         }
         Icon AppIcon(string path){
@@ -403,7 +455,7 @@ namespace FlowKeys {
             Style.DrawText(g,"▶",Style.Body,Style.Accent,runRect,TextFormatFlags.HorizontalCenter);
             Style.DrawText(g,"···",Style.Bold,Style.Text,menuRect,TextFormatFlags.HorizontalCenter);
             int capLeft=Art.Caps(g,b.Shortcut,new Rectangle(0,r.Top,runRect.Left-14,r.Height),false,b.Disabled);
-            bool conflict=conflicts.Contains(b);string sub=b.Disabled?"Отключён":(conflict?"Сочетание занято":(paused?"На паузе":"Активен"));
+            bool conflict=conflicts.Contains(b);string sub=b.Disabled?L.T("Отключён","Disabled"):(conflict?L.T("Сочетание занято","Hotkey in use"):(paused?L.T("На паузе","Paused"):L.T("Активен","Active")));
             var col=conflict?Style.Red:(b.Disabled||paused?Style.Muted:Style.Green);
             int nameW=Math.Max(20,capLeft-(r.Left+55)-8);
             Style.DrawText(g,b.Name,Style.Bold,b.Disabled?Style.Muted:Style.Text,new Rectangle(r.Left+55,r.Top+8,nameW,24));
@@ -420,14 +472,14 @@ namespace FlowKeys {
             menuBinding=Selected();if(menuBinding==null)return;
             if(rowMenu==null){
                 rowMenu=Style.Menu();
-                rowMenu.Items.Add("Открыть приложение",null,(s,e)=>PostMenuAction(Launch));
-                rowMenu.Items.Add("Редактировать",null,(s,e)=>PostMenuAction(OpenEditor));
-                rowToggle=(ToolStripMenuItem)rowMenu.Items.Add("Отключить бинд",null,(s,e)=>PostMenuAction(ToggleBinding));
+                rowMenu.Items.Add(L.T("Открыть приложение","Launch application"),null,(s,e)=>PostMenuAction(Launch));
+                rowMenu.Items.Add(L.T("Редактировать","Edit"),null,(s,e)=>PostMenuAction(OpenEditor));
+                rowToggle=(ToolStripMenuItem)rowMenu.Items.Add(L.T("Отключить бинд","Disable binding"),null,(s,e)=>PostMenuAction(ToggleBinding));
                 rowMenu.Items.Add(new ToolStripSeparator());
-                rowMenu.Items.Add("Удалить",null,(s,e)=>PostMenuAction(Delete));
+                rowMenu.Items.Add(L.T("Удалить","Delete"),null,(s,e)=>PostMenuAction(Delete));
                 Disposed+=delegate{if(rowMenu!=null){rowMenu.Dispose();rowMenu=null;}};
             }
-            rowToggle.Text=menuBinding.Disabled?"Включить бинд":"Отключить бинд";
+            rowToggle.Text=menuBinding.Disabled?L.T("Включить бинд","Enable binding"):L.T("Отключить бинд","Disable binding");
             if(rowMenu.Visible)rowMenu.Close();rowMenu.Show(control,p);
         }
         void OpenEditor(Binding original){
@@ -444,26 +496,26 @@ namespace FlowKeys {
                     dialogDepth--;
                     UnregisterAll();RegisterAll();
                     if(saved)search.Clear();RefreshList(selection);
-                    ReportState(saved&&conflicts.Count==0?"Бинд сохранён":null);
+                    ReportState(saved&&conflicts.Count==0?L.T("Бинд сохранён","Binding saved"):null);
                 }
             }
         }
         string Save(Binding original,Binding b){
-            if(String.IsNullOrWhiteSpace(b.Name))return "Укажите название.";
-            if(!Targets.Valid(b.Target))return "Выберите существующий файл или корректную ссылку.";
-            if((b.Modifiers&15)==0||b.Key==0)return "Выберите модификатор и клавишу.";
-            if(bindings.Any(x=>x!=original&&x.Key==b.Key&&x.Modifiers==b.Modifiers))return "Такое сочетание уже есть в Flow.";
+            if(String.IsNullOrWhiteSpace(b.Name))return L.T("Укажите название.","Enter a name.");
+            if(!Targets.Valid(b.Target))return L.T("Выберите существующий файл или корректную ссылку.","Choose a valid file or link.");
+            if((b.Modifiers&15)==0||b.Key==0)return L.T("Выберите модификатор и клавишу.","Choose a modifier and a key.");
+            if(bindings.Any(x=>x!=original&&x.Key==b.Key&&x.Modifiers==b.Modifiers))return L.T("Такое сочетание уже есть в Flow.","This hotkey already exists in Flow.");
             int index=original==null?-1:bindings.IndexOf(original);int id=-1;
             var same=original!=null&&original.Key==b.Key&&original.Modifiers==b.Modifiers&&registered.ContainsValue(original)&&!b.Disabled;
             if(same)id=registered.First(x=>Object.ReferenceEquals(x.Value,original)).Key;
             else if(!paused&&!b.Disabled){
                 id=nextId++;
-                if(!RegisterHotKey(Handle,id,b.Modifiers|0x4000,(uint)b.Key))return "Сочетание занято Windows или другой программой.";
+                if(!RegisterHotKey(Handle,id,b.Modifiers|0x4000,(uint)b.Key))return L.T("Сочетание занято Windows или другой программой.","Hotkey is in use by Windows or another app.");
             }
             if(index<0){index=bindings.Count;bindings.Add(b);}else bindings[index]=b;
             try{Persist();}catch(Exception e){
                 if(original==null)bindings.RemoveAt(index);else bindings[index]=original;
-                if(id>=0&&!same)UnregisterHotKey(Handle,id);return "Не удалось сохранить: "+e.Message;
+                if(id>=0&&!same)UnregisterHotKey(Handle,id);return L.T("Не удалось сохранить: ","Could not save: ")+e.Message;
             }
             if(original!=null&&!same)Unregister(original);
             conflicts.Remove(original);
@@ -474,13 +526,13 @@ namespace FlowKeys {
             var copy=new Binding{Name=b.Name,Target=b.Target,Arguments=b.Arguments,Modifiers=b.Modifiers,Key=b.Key,Disabled=!b.Disabled};
             string error=Save(b,copy);
             if(error!=null){ReportState(error,true);return;}
-            RefreshList(copy);ReportState(copy.Disabled?"Бинд отключён":"Бинд включён");
+            RefreshList(copy);ReportState(copy.Disabled?L.T("Бинд отключён","Binding disabled"):L.T("Бинд включён","Binding enabled"));
         }
         void Delete(Binding b){
-            if(MessageBox.Show(this,"Удалить бинд «"+b.Name+"»?","Flow",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            if(MessageBox.Show(this,L.T("Удалить бинд «","Delete binding “")+b.Name+L.T("»?","”?"),"Flow",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
             int i=bindings.IndexOf(b);bindings.RemoveAt(i);
             try{Persist();}catch(Exception e){bindings.Insert(i,b);ReportState(e.Message,true);return;}
-            Unregister(b);conflicts.Remove(b);RefreshList(null);ReportState("Бинд удалён");
+            Unregister(b);conflicts.Remove(b);RefreshList(null);ReportState(L.T("Бинд удалён","Binding deleted"));
         }
         void RegisterAll(){
             if(paused)return;
@@ -495,12 +547,12 @@ namespace FlowKeys {
         void UnregisterAll(){foreach(int id in registered.Keys.ToArray())UnregisterHotKey(Handle,id);registered.Clear();conflicts.Clear();nextId=100;}
         void TogglePause(){
             paused=!paused;if(paused)UnregisterAll();else RegisterAll();
-            pause.Text=paused?"Продолжить":"Пауза";trayPause.Text=paused?"Возобновить бинды":"Приостановить бинды";
-            RefreshList(Selected());ReportState(paused?"Горячие клавиши приостановлены":"Горячие клавиши активны");
+            pause.Text=paused?L.T("Продолжить","Resume"):L.T("Пауза","Pause");trayPause.Text=paused?L.T("Возобновить бинды","Resume bindings"):L.T("Приостановить бинды","Pause bindings");
+            RefreshList(Selected());ReportState(paused?L.T("Горячие клавиши приостановлены","Hotkeys paused"):L.T("Горячие клавиши активны","Hotkeys active"));
         }
         void ReportState(string text=null,bool error=false){
-            if(blockSave){text="Файл настроек повреждён; сохранение заблокировано.";error=true;}
-            else if(text==null){text=paused?"Горячие клавиши приостановлены":(conflicts.Count>0?"Некоторые сочетания заняты. Измените их.":"Flow работает в фоне");error=conflicts.Count>0;}
+            if(blockSave){text=L.T("Файл настроек повреждён; сохранение заблокировано.","Settings file is damaged; saving is disabled.");error=true;}
+            else if(text==null){text=paused?L.T("Горячие клавиши приостановлены","Hotkeys paused"):(conflicts.Count>0?L.T("Некоторые сочетания заняты. Измените их.","Some hotkeys are in use. Edit them."):L.T("Flow работает в фоне","Flow is running in the background"));error=conflicts.Count>0;}
             info.Text=text;info.ForeColor=error?Style.Red:Style.Muted;info.AccessibleDescription=text;
         }
         void Launch(Binding b){
@@ -508,16 +560,16 @@ namespace FlowKeys {
                 string path=Environment.ExpandEnvironmentVariables(b.Target);
                 var p=new ProcessStartInfo{FileName=path,Arguments=b.Arguments??"",UseShellExecute=true};
                 if(File.Exists(path))p.WorkingDirectory=Path.GetDirectoryName(Path.GetFullPath(path));
-                Process.Start(p);ReportState("Открыто: "+b.Name);
-            }catch(Exception e){ReportState("Не удалось открыть: "+b.Name,true);if(!Visible)tray.ShowBalloonTip(3000,"Flow",e.Message,ToolTipIcon.Warning);}
+                Process.Start(p);ReportState(L.T("Открыто: ","Launched: ")+b.Name);
+            }catch(Exception e){ReportState(L.T("Не удалось открыть: ","Could not launch: ")+b.Name,true);if(!Visible)tray.ShowBalloonTip(3000,"Flow",e.Message,ToolTipIcon.Warning);}
         }
         void LoadBindings(){
             if(!File.Exists(file))return;
             try{using(var fs=File.OpenRead(file)){var data=(List<Binding>)new XmlSerializer(typeof(List<Binding>)).Deserialize(fs);if(data!=null)bindings.AddRange(data.Where(b=>b!=null&&!String.IsNullOrWhiteSpace(b.Name)&&!String.IsNullOrWhiteSpace(b.Target)));}}
-            catch(Exception e){blockSave=true;MessageBox.Show("Не удалось прочитать настройки. Исходный файл сохранён.\n"+e.Message,"Flow");}
+            catch(Exception e){blockSave=true;MessageBox.Show(L.T("Не удалось прочитать настройки. Исходный файл сохранён.\n","Could not read settings. Original file preserved.\n")+e.Message,"Flow");}
         }
         void Persist(){
-            if(blockSave)throw new IOException("Сначала восстановите bindings.xml.");
+            if(blockSave)throw new IOException(L.T("Сначала восстановите bindings.xml.","Restore bindings.xml first."));
             Directory.CreateDirectory(Program.Data);string temp=file+".tmp";
             using(var fs=File.Create(temp))new XmlSerializer(typeof(List<Binding>)).Serialize(fs,bindings);
             if(File.Exists(file))File.Replace(temp,file,file+".bak");else File.Move(temp,file);
@@ -525,10 +577,10 @@ namespace FlowKeys {
         void SetupTray(){
             tray=new NotifyIcon{Icon=Icon,Text="Flow",Visible=true};
             var menu=Style.Menu();
-            menu.Items.Add("Открыть Flow",null,(s,e)=>ShowWindow());
-            menu.Items.Add("Новый бинд",null,(s,e)=>BeginInvoke((MethodInvoker)delegate{ShowWindow();OpenEditor(null);}));
-            trayPause=(ToolStripMenuItem)menu.Items.Add("Приостановить бинды",null,(s,e)=>TogglePause());
-            menu.Items.Add(new ToolStripSeparator());menu.Items.Add("Выход",null,(s,e)=>BeginInvoke((MethodInvoker)delegate{exiting=true;Close();}));
+            menu.Items.Add(L.T("Открыть Flow","Open Flow"),null,(s,e)=>ShowWindow());
+            menu.Items.Add(L.T("Новый бинд","New binding"),null,(s,e)=>BeginInvoke((MethodInvoker)delegate{ShowWindow();OpenEditor(null);}));
+            trayPause=(ToolStripMenuItem)menu.Items.Add(L.T("Приостановить бинды","Pause bindings"),null,(s,e)=>TogglePause());
+            menu.Items.Add(new ToolStripSeparator());menu.Items.Add(L.T("Выход","Exit"),null,(s,e)=>BeginInvoke((MethodInvoker)delegate{exiting=true;Close();}));
             tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{ShowWindow();};
         }
         void ShowWindow(){if(dialogDepth>0)return;Show();WindowState=FormWindowState.Normal;Activate();}
@@ -545,7 +597,7 @@ namespace FlowKeys {
         bool StartupOn(){try{using(var k=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))return k!=null&&String.Equals(k.GetValue("FlowKeys") as string,StartupCommand(),StringComparison.OrdinalIgnoreCase);}catch{return false;}}
         void ChangeStartup(object sender,EventArgs e){
             if(syncing)return;
-            try{using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){if(startup.Checked)k.SetValue("FlowKeys",StartupCommand());else k.DeleteValue("FlowKeys",false);}ReportState(startup.Checked?"Автозапуск включён":"Автозапуск выключен");}
+            try{using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){if(startup.Checked)k.SetValue("FlowKeys",StartupCommand());else k.DeleteValue("FlowKeys",false);}ReportState(startup.Checked?L.T("Автозапуск включён","Startup enabled"):L.T("Автозапуск выключен","Startup disabled"));}
             catch(Exception x){syncing=true;startup.Checked=StartupOn();syncing=false;ReportState(x.Message,true);}
         }
     }
@@ -599,7 +651,7 @@ namespace FlowKeys {
     sealed class InputFrame : Panel {
         internal readonly TextBox Edit;
         readonly bool search;
-        readonly string hint;
+        string hint;
         internal InputFrame(int x,int y,int w,string placeholder,bool magnifier=false){
             search=magnifier;hint=placeholder;DoubleBuffered=true;BackColor=Style.Bg;
             Bounds=new Rectangle(x,y,w,40);
@@ -609,6 +661,11 @@ namespace FlowKeys {
             Edit.HandleCreated+=delegate{SendMessage(Edit.Handle,0x1501,new IntPtr(1),hint);};
             Controls.Add(Edit);Click+=delegate{Edit.Focus();};
             Resize+=delegate{Edit.Width=Math.Max(30,Width-Edit.Left-13);Invalidate();};
+        }
+        internal void SetHint(string text){
+            hint=text;Edit.AccessibleName=text;
+            if(Edit.IsHandleCreated)SendMessage(Edit.Handle,0x1501,new IntPtr(1),hint);
+            Invalidate();
         }
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr wp,string lp);
         protected override void OnPaint(PaintEventArgs e){
@@ -644,10 +701,10 @@ namespace FlowKeys {
             if(ShortcutMode){
                 if(Recording||String.IsNullOrEmpty(Chord)){
                     Art.Keyboard(g,Width/2-13,17,Style.Accent);
-                    Style.DrawText(g,Recording?"Нажми сочетание клавиш…":"Записать сочетание",Art.Medium,Style.Text,new Rectangle(0,40,Width,28),TextFormatFlags.HorizontalCenter);
+                    Style.DrawText(g,Recording?L.T("Нажми сочетание клавиш…","Press your hotkey…"):L.T("Записать сочетание","Record hotkey"),Art.Medium,Style.Text,new Rectangle(0,40,Width,28),TextFormatFlags.HorizontalCenter);
                 }else{
                     Art.Caps(g,Chord,new Rectangle(0,8,Width,43),true,false);
-                    Style.DrawText(g,"Нажми, чтобы изменить",Style.Small,Style.Muted,new Rectangle(0,52,Width,20),TextFormatFlags.HorizontalCenter);
+                    Style.DrawText(g,L.T("Нажми, чтобы изменить","Click to change"),Style.Small,Style.Muted,new Rectangle(0,52,Width,20),TextFormatFlags.HorizontalCenter);
                 }
             }else{
                 Art.Frame(g,new Rectangle(14,14,42,42),11,Style.Field,Style.Line);
@@ -687,20 +744,20 @@ namespace FlowKeys {
             set{
                 string next=Hotkeys.Names.Contains(value)?value:null;
                 if(selected==next)return;
-                selected=next;AccessibleName="Клавиша: "+(selected??"не выбрана");Invalidate();
+                selected=next;AccessibleName=L.T("Клавиша: ","Key: ")+(selected??L.T("не выбрана","not selected"));Invalidate();
                 var changed=SelectedIndexChanged;if(changed!=null)changed(this,EventArgs.Empty);
             }
         }
         internal KeySelector(){
             Bounds=new Rectangle(300,139,164,34);FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;
             BackColor=Style.Bg;ForeColor=Style.Text;Cursor=Cursors.Hand;DoubleBuffered=true;
-            AccessibleName="Выбрать клавишу";SetStyle(ControlStyles.UserPaint|ControlStyles.ResizeRedraw,true);
+            AccessibleName=L.T("Выбрать клавишу","Choose a key");SetStyle(ControlStyles.UserPaint|ControlStyles.ResizeRedraw,true);
         }
         protected override void OnPaintBackground(PaintEventArgs e){}
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(Style.Bg);
             Art.Frame(g,new Rectangle(1,1,Width-3,Height-3),8,hover?Style.Selected:Style.Panel,(hover||Focused)?Style.Accent:Style.Line);
-            Style.DrawText(g,selected??"Клавиша",Art.Cap,selected==null?Style.Muted:Style.Text,new Rectangle(11,0,Width-42,Height));
+            Style.DrawText(g,selected??L.T("Клавиша","Key"),Art.Cap,selected==null?Style.Muted:Style.Text,new Rectangle(11,0,Width-42,Height));
             using(var pen=new Pen(Style.Accent,1.7f)){g.DrawLines(pen,new[]{new Point(Width-25,14),new Point(Width-20,19),new Point(Width-15,14)});}
         }
         protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
@@ -716,9 +773,9 @@ namespace FlowKeys {
         internal string Result;
         readonly string current;
         internal KeyPicker(string selected){
-            current=selected;Style.Setup(this,"Выбор клавиши",512,470);
+            current=selected;Style.Setup(this,L.T("Выбор клавиши","Key picker"),512,470);
             FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
-            Controls.Add(Style.Label("Выбрать клавишу",24,12,464,38,Art.Title,Style.Text));
+            Controls.Add(Style.Label(L.T("Выбрать клавишу","Choose a key"),24,12,464,38,Art.Title,Style.Text));
             var all=Hotkeys.Names;
             var letters=all.Where(k=>k.Length==1&&k[0]>='A'&&k[0]<='Z').ToArray();
             var digits=all.Where(k=>k.Length==1&&k[0]>='0'&&k[0]<='9').ToArray();
@@ -726,12 +783,12 @@ namespace FlowKeys {
             var numpad=all.Where(k=>k.StartsWith("NumPad",StringComparison.Ordinal)).ToArray();
             var special=all.Except(letters).Except(digits).Except(function).Except(numpad).ToArray();
             int y=55;
-            y=Group("Буквы",letters,y,13);
-            y=Group("Цифры",digits,y,10);
-            y=Group("Функциональные",function,y,12);
-            y=Group("Навигация и другие",special,y,6);
-            y=Group("Цифровой блок",numpad,y,10);
-            var cancel=Style.Button("Отмена",24,y+4,120,34,delegate{DialogResult=DialogResult.Cancel;Close();});
+            y=Group(L.T("Буквы","Letters"),letters,y,13);
+            y=Group(L.T("Цифры","Numbers"),digits,y,10);
+            y=Group(L.T("Функциональные","Function keys"),function,y,12);
+            y=Group(L.T("Навигация и другие","Navigation and other keys"),special,y,6);
+            y=Group(L.T("Цифровой блок","Numeric keypad"),numpad,y,10);
+            var cancel=Style.Button(L.T("Отмена","Cancel"),24,y+4,120,34,delegate{DialogResult=DialogResult.Cancel;Close();});
             Controls.Add(cancel);CancelButton=cancel;
             int fullHeight=y+52;int limit=Math.Max(300,Screen.FromControl(this).WorkingArea.Height-60);
             ClientSize=new Size(512+(fullHeight>limit?SystemInformation.VerticalScrollBarWidth:0),Math.Min(fullHeight,limit));
@@ -766,25 +823,25 @@ namespace FlowKeys {
         bool expanded;
         string automatic="";
         internal Editor(Binding original){
-            previous=original;string title=original==null?"Новый бинд":"Изменить бинд";
+            previous=original;string title=original==null?L.T("Новый бинд","New binding"):L.T("Изменить бинд","Edit binding");
             Style.Setup(this,title,512,432);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
             Art.Header(this,title);
-            Controls.Add(Style.Label("Приложение",24,81,464,22,Art.Cap,Style.Muted));
-            app=new ActionTile(109,70,false){AccessibleName="Выбрать приложение",AllowDrop=true};
+            Controls.Add(Style.Label(L.T("Приложение","Application"),24,81,464,22,Art.Cap,Style.Muted));
+            app=new ActionTile(109,70,false){AccessibleName=L.T("Выбрать приложение","Choose an application"),AllowDrop=true};
             app.Click+=delegate{Pick();};Controls.Add(app);
             app.DragEnter+=delegate(object s,DragEventArgs e){if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
             app.DragDrop+=delegate(object s,DragEventArgs e){var paths=e.Data.GetData(DataFormats.FileDrop) as string[];if(paths!=null&&paths.Length>0)SelectPath(paths[0]);};
-            Controls.Add(Style.Label("Горячие клавиши",24,195,464,22,Art.Cap,Style.Muted));
-            record=new ActionTile(223,82,true){AccessibleName="Записать сочетание"};
+            Controls.Add(Style.Label(L.T("Горячие клавиши","Hotkey"),24,195,464,22,Art.Cap,Style.Muted));
+            record=new ActionTile(223,82,true){AccessibleName=L.T("Записать сочетание","Record hotkey")};
             record.Click+=delegate{Listen();};record.Leave+=delegate{Stop();};Controls.Add(record);
-            expand=Style.Button("＋  Дополнительно",24,317,178,34,delegate{Expand(!expanded);});Controls.Add(expand);
+            expand=Style.Button(L.T("＋  Дополнительно","＋  Advanced"),24,317,178,34,delegate{Expand(!expanded);});Controls.Add(expand);
             details=new Panel{Bounds=new Rectangle(24,355,464,186),BackColor=Style.Bg};Controls.Add(details);
-            details.Controls.Add(Style.Label("Путь к приложению или ссылка",0,0,464,21,Style.Small,Style.Muted));
-            var pathField=new InputFrame(0,22,464,"Путь или https://…");target=pathField.Edit;details.Controls.Add(pathField);
-            details.Controls.Add(Style.Label("Название",0,65,215,21,Style.Small,Style.Muted));
-            details.Controls.Add(Style.Label("Аргументы запуска",229,65,235,21,Style.Small,Style.Muted));
-            var nf=new InputFrame(0,87,219,"Автоматически");name=nf.Edit;details.Controls.Add(nf);
-            var af=new InputFrame(229,87,235,"Необязательно");args=af.Edit;details.Controls.Add(af);
+            details.Controls.Add(Style.Label(L.T("Путь к приложению или ссылка","Application path or URL"),0,0,464,21,Style.Small,Style.Muted));
+            var pathField=new InputFrame(0,22,464,L.T("Путь или https://…","Path or https://…"));target=pathField.Edit;details.Controls.Add(pathField);
+            details.Controls.Add(Style.Label(L.T("Название","Name"),0,65,215,21,Style.Small,Style.Muted));
+            details.Controls.Add(Style.Label(L.T("Аргументы запуска","Launch arguments"),229,65,235,21,Style.Small,Style.Muted));
+            var nf=new InputFrame(0,87,219,L.T("Автоматически","Automatic"));name=nf.Edit;details.Controls.Add(nf);
+            var af=new InputFrame(229,87,235,L.T("Необязательно","Optional"));args=af.Edit;details.Controls.Add(af);
             var names=new[]{"Ctrl","Alt","Shift","Win"};
             for(int i=0;i<4;i++){
                 var m=new KeyModifier(names[i],i*75);
@@ -793,8 +850,8 @@ namespace FlowKeys {
             key=new KeySelector();details.Controls.Add(key);
             foreach(var m in mods)m.CheckedChanged+=delegate{UpdateChord();};key.SelectedIndexChanged+=delegate{UpdateChord();};
             err=Style.Label("",24,351,464,25,Style.Small,Style.Red);Controls.Add(err);
-            cancel=Style.Button("Отмена",24,377,120,40,delegate{DialogResult=DialogResult.Cancel;Close();});Controls.Add(cancel);
-            save=Style.Button("Сохранить",302,377,186,40,delegate{Submit();},true);Controls.Add(save);AcceptButton=save;CancelButton=cancel;
+            cancel=Style.Button(L.T("Отмена","Cancel"),24,377,120,40,delegate{DialogResult=DialogResult.Cancel;Close();});Controls.Add(cancel);
+            save=Style.Button(L.T("Сохранить","Save"),302,377,186,40,delegate{Submit();},true);Controls.Add(save);AcceptButton=save;CancelButton=cancel;
             if(original!=null){target.Text=original.Target;name.Text=original.Name;args.Text=original.Arguments;SetChord(original.Modifiers,original.Key);}
             target.Leave+=delegate{UpdateApp();};name.Leave+=delegate{UpdateApp();};
             UpdateChord();UpdateApp();Expand(false);
@@ -802,7 +859,7 @@ namespace FlowKeys {
             Disposed+=delegate{if(app.Preview!=null)app.Preview.Dispose();};
         }
         void Expand(bool open){
-            AutoScrollPosition=Point.Empty;expanded=open;details.Visible=open;expand.Text=open?"−  Дополнительно":"＋  Дополнительно";
+            AutoScrollPosition=Point.Empty;expanded=open;details.Visible=open;expand.Text=open?L.T("−  Дополнительно","−  Advanced"):L.T("＋  Дополнительно","＋  Advanced");
             int extra=open?186:0;
             err.Top=351+extra;cancel.Top=save.Top=377+extra;
             int limit=Math.Max(300,Screen.FromControl(this).WorkingArea.Height-50);
@@ -818,10 +875,10 @@ namespace FlowKeys {
         int Chosen(){return Hotkeys.Parse(key.SelectedItem as string);}
         void SetChord(uint m,int k){for(int i=0;i<4;i++)mods[i].Checked=(m&flags[i])!=0;key.SelectedItem=Hotkeys.Name(k);UpdateChord();}
         void UpdateChord(){
-            record.Chord=Hotkeys.Format(Mods(),Chosen());record.AccessibleName="Запись клавиш "+record.Chord;
+            record.Chord=Hotkeys.Format(Mods(),Chosen());record.AccessibleName=L.T("Запись клавиш ","Record hotkey ")+record.Chord;
             record.Invalidate();err.Text="";
         }
-        void Listen(){record.Focus();record.Recording=true;record.Invalidate();err.Text="Esc отменяет запись. Win можно выбрать вручную." ;err.ForeColor=Style.Muted;}
+        void Listen(){record.Focus();record.Recording=true;record.Invalidate();err.Text=L.T("Esc отменяет запись. Win можно выбрать вручную.","Esc cancels recording. Select Win manually.") ;err.ForeColor=Style.Muted;}
         void Stop(){if(!record.Recording)return;record.Recording=false;record.Invalidate();err.Text="";}
         void Error(string text){err.ForeColor=Style.Red;err.Text=text;err.AccessibleDescription=text;}
         protected override bool ProcessCmdKey(ref Message msg,Keys data){
@@ -832,8 +889,8 @@ namespace FlowKeys {
                 if(k==Keys.ControlKey||k==Keys.Menu||k==Keys.ShiftKey||k==Keys.LWin||k==Keys.RWin)return true;
                 uint m=((data&Keys.Control)!=0?Hotkeys.Ctrl:0)|((data&Keys.Alt)!=0?Hotkeys.Alt:0)|((data&Keys.Shift)!=0?Hotkeys.Shift:0);
                 if(mods[3].Checked&&expanded)m|=Hotkeys.Win;
-                if(m==0){Error("Удерживай Ctrl, Alt или Shift вместе с клавишей.");return true;}
-                if(!Hotkeys.Names.Contains(Hotkeys.Name((int)k))){Error("Выбери другую клавишу.");return true;}
+                if(m==0){Error(L.T("Удерживай Ctrl, Alt или Shift вместе с клавишей.","Hold Ctrl, Alt or Shift while pressing a key."));return true;}
+                if(!Hotkeys.Names.Contains(Hotkeys.Name((int)k))){Error(L.T("Выбери другую клавишу.","Choose another key."));return true;}
                 SetChord(m,(int)k);Stop();save.Focus();return true;
             }
             return base.ProcessCmdKey(ref msg,data);
@@ -847,8 +904,8 @@ namespace FlowKeys {
             string p=PathValue();
             if(String.IsNullOrWhiteSpace(name.Text)||name.Text==automatic)name.Text=AutoName(p);
             automatic=AutoName(p);
-            app.Primary=p.Length==0?"Выбрать приложение":name.Text;
-            app.Secondary=p.Length==0?"Из меню «Пуск» или перетащи сюда ярлык":p;
+            app.Primary=p.Length==0?L.T("Выбрать приложение","Choose an application"):name.Text;
+            app.Secondary=p.Length==0?L.T("Из меню «Пуск» или перетащи сюда ярлык","From Start menu, or drag a shortcut here"):p;
             app.AccessibleName=app.Primary;
             if(app.Preview!=null){app.Preview.Dispose();app.Preview=null;}
             if(p.Length>0)using(var icon=ShellIcons.Load(p)){if(icon!=null)app.Preview=icon.ToBitmap();}
@@ -858,8 +915,8 @@ namespace FlowKeys {
         void Pick(){using(var p=new AppPicker())if(p.ShowDialog(this)==DialogResult.OK)SelectPath(p.SelectedPath);}
         void Submit(){
             Stop();UpdateApp();
-            if(!Targets.Valid(PathValue())){Error("Выбери приложение или добавь ссылку в «Дополнительно».");return;}
-            if(Chosen()==0||Mods()==0){Error("Запиши сочетание с Ctrl, Alt, Shift или Win.");return;}
+            if(!Targets.Valid(PathValue())){Error(L.T("Выбери приложение или добавь ссылку в «Дополнительно».","Choose an app or enter a URL in Advanced."));return;}
+            if(Chosen()==0||Mods()==0){Error(L.T("Запиши сочетание с Ctrl, Alt, Shift или Win.","Use Ctrl, Alt, Shift or Win in your hotkey."));return;}
             var b=new Binding{Name=name.Text.Trim(),Target=PathValue(),Arguments=args.Text.Trim(),Modifiers=Mods(),Key=Chosen(),Disabled=previous!=null&&previous.Disabled};
             string error=OnSave(b);if(error!=null){Error(error);return;}
             Result=b;DialogResult=DialogResult.OK;Close();
@@ -903,20 +960,20 @@ namespace FlowKeys {
         List<string> visible=new List<string>();
         TextBox q;ListBox list;CheckBox showSystem;Label resultCount,empty;Button choose;
         internal AppPicker(){
-            Style.Setup(this,"Выбор приложения",500,568);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
-            Controls.Add(Style.Label("Приложения",20,8,460,44,Art.Title,Style.Text));
-            var searchBox=new InputFrame(20,59,460,"Найти приложение",true);q=searchBox.Edit;Controls.Add(searchBox);
-            showSystem=Style.Check("Показать системные",20,111,250);showSystem.CheckedChanged+=delegate{Filter();};Controls.Add(showSystem);
+            Style.Setup(this,L.T("Выбор приложения","Application picker"),500,568);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
+            Controls.Add(Style.Label(L.T("Приложения","Applications"),20,8,460,44,Art.Title,Style.Text));
+            var searchBox=new InputFrame(20,59,460,L.T("Найти приложение","Find an application"),true);q=searchBox.Edit;Controls.Add(searchBox);
+            showSystem=Style.Check(L.T("Показать системные","Show system apps"),20,111,250);showSystem.CheckedChanged+=delegate{Filter();};Controls.Add(showSystem);
             resultCount=Style.Label("",300,112,180,25,Style.Small,Style.Muted);resultCount.TextAlign=ContentAlignment.MiddleRight;Controls.Add(resultCount);
             list=new ListBox{Location=new Point(20,148),Size=new Size(460,352),BackColor=Style.Panel,ForeColor=Style.Text,BorderStyle=BorderStyle.None,IntegralHeight=false,Font=Style.Body,ItemHeight=44,DrawMode=DrawMode.OwnerDrawFixed};
             list.DrawItem+=DrawApp;
             list.SelectedIndexChanged+=delegate{if(choose!=null)choose.Enabled=list.SelectedIndex>=0;};
             Controls.Add(list);RoundList(list);list.DoubleClick+=delegate{Choose();};q.TextChanged+=delegate{Filter();};
             q.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Down&&list.Items.Count>0){list.Focus();e.SuppressKeyPress=true;}};
-            empty=Style.Label("Приложения не найдены",20,148,460,352,Style.Body,Style.Muted);empty.TextAlign=ContentAlignment.MiddleCenter;Controls.Add(empty);
-            var cancel=Style.Button("Отмена",20,519,104,34,delegate{DialogResult=DialogResult.Cancel;Close();});Controls.Add(cancel);CancelButton=cancel;
-            var fileButton=Style.Button("Из файла…",134,519,130,34,delegate{ChooseFile();});Controls.Add(fileButton);
-            choose=Style.Button("Выбрать",316,519,164,34,delegate{Choose();},true);Controls.Add(choose);AcceptButton=choose;
+            empty=Style.Label(L.T("Приложения не найдены","No applications found"),20,148,460,352,Style.Body,Style.Muted);empty.TextAlign=ContentAlignment.MiddleCenter;Controls.Add(empty);
+            var cancel=Style.Button(L.T("Отмена","Cancel"),20,519,104,34,delegate{DialogResult=DialogResult.Cancel;Close();});Controls.Add(cancel);CancelButton=cancel;
+            var fileButton=Style.Button(L.T("Из файла…","Browse files…"),134,519,130,34,delegate{ChooseFile();});Controls.Add(fileButton);
+            choose=Style.Button(L.T("Выбрать","Select"),316,519,164,34,delegate{Choose();},true);Controls.Add(choose);AcceptButton=choose;
             apps=AppCatalog.Read();
             Filter();Shown+=delegate{q.Focus();};
             Disposed+=delegate{foreach(var icon in icons.Values)if(icon!=null)icon.Dispose();icons.Clear();};
@@ -950,13 +1007,13 @@ namespace FlowKeys {
             int old=keep==null?-1:visible.IndexOf(keep);
             if(list.Items.Count>0)list.SelectedIndex=old>=0?old:0;
             list.EndUpdate();
-            resultCount.Text="Найдено: "+visible.Count;
+            resultCount.Text=L.T("Найдено: ","Found: ")+visible.Count;
             empty.Visible=visible.Count==0;if(empty.Visible)empty.BringToFront();
             choose.Enabled=visible.Count>0;
         }
         void Choose(){if(list.SelectedIndex<0||list.SelectedIndex>=visible.Count)return;SelectedPath=visible[list.SelectedIndex];DialogResult=DialogResult.OK;Close();}
         void ChooseFile(){
-            using(var d=new OpenFileDialog{Title="Выберите программу или ярлык",Filter="Программы и ярлыки|*.exe;*.lnk;*.bat;*.cmd|Все файлы|*.*",CheckFileExists=true}){
+            using(var d=new OpenFileDialog{Title=L.T("Выберите программу или ярлык","Choose an application or shortcut"),Filter=L.T("Программы и ярлыки|*.exe;*.lnk;*.bat;*.cmd|Все файлы|*.*","Applications and shortcuts|*.exe;*.lnk;*.bat;*.cmd|All files|*.*"),CheckFileExists=true}){
                 if(d.ShowDialog(this)!=DialogResult.OK)return;
                 SelectedPath=d.FileName;DialogResult=DialogResult.OK;Close();
             }
